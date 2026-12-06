@@ -6,8 +6,14 @@ const userRouter = require('./routes/userRouter.js');
 const version = require('./version.json');
 const metrics = require('./metrics.js');
 const logger = require('./logger.js');
+const { honeypotRouter, canaryTripwire } = require('./honeypot.js');
 
 const app = express();
+// Production runs behind one AWS load balancer, which appends the real client
+// address to X-Forwarded-For. Trusting exactly one hop makes req.ip that
+// address and ignores anything the client wrote in the header itself.
+// Change this if a proxy is added or removed (for example, CloudFront).
+app.set('trust proxy', 1);
 app.use(metrics.requestTracker);
 app.use(express.json());
 app.use(logger.httpLogger);
@@ -20,6 +26,10 @@ app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   next();
 });
+
+// Trap paths go before the real routes so they can't be shadowed by them.
+app.use(honeypotRouter);
+app.use(canaryTripwire);
 
 const apiRouter = express.Router();
 app.use('/api', apiRouter);

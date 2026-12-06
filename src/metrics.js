@@ -70,6 +70,14 @@ function authAttempt(success) {
   authAttempts[success ? 'success' : 'failure']++;
 }
 
+// Honeypot events, cumulative, by how far the visitor got:
+// scan (hit a trap path), bait (took the fake .env), tripwire (used a canary).
+const honeypotEvents = { scan: 0, bait: 0, tripwire: 0 };
+
+function honeypotEvent(kind) {
+  honeypotEvents[kind]++;
+}
+
 // Pizza sales, cumulative. Failures count failed order requests, not individual pizzas.
 const pizzaStats = { sold: 0, failures: 0, revenue: 0 };
 
@@ -140,6 +148,12 @@ function collectMetrics() {
       '1',
       Object.entries(authAttempts).map(([result, count]) => ({ value: count, attributes: { result } }))
     ),
+    buildMetric(
+      'honeypot_events',
+      'sum',
+      '1',
+      Object.entries(honeypotEvents).map(([kind, count]) => ({ value: count, attributes: { kind } }))
+    ),
     buildMetric('pizzas_sold', 'sum', '1', [{ value: pizzaStats.sold }]),
     buildMetric('pizza_failures', 'sum', '1', [{ value: pizzaStats.failures }]),
     // Always sent as a double so the series type doesn't flip between int and double.
@@ -188,6 +202,7 @@ module.exports = {
   userLoggedOut,
   activeUserCount,
   authAttempt,
+  honeypotEvent,
   pizzaPurchase,
   pizzaLatency,
   getCpuUsagePercentage,

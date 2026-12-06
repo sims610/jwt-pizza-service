@@ -21,9 +21,7 @@ class Logger {
     const send = res.send;
     res.send = (resBody) => {
       const logData = {
-        // Behind a proxy/load balancer req.ip is the proxy, so prefer the
-        // original client address from X-Forwarded-For when present.
-        ip: req.headers['x-forwarded-for']?.split(',')[0].trim() || req.ip,
+        ip: this.clientIp(req),
         userAgent: req.headers['user-agent'],
         authorized: !!req.headers.authorization,
         user: this.currentUser(),
@@ -72,6 +70,31 @@ class Logger {
       message: err?.message ?? String(err),
       stack: err?.stack,
     });
+  }
+
+  // Logs a request that hit a honeypot trap. Records more than the http log
+  // (all headers and the query string), because how a scanner is configured
+  // says a lot about which tool is running and what it's after.
+  // `details` adds trap-specific facts, such as whether bait was served.
+  // Use level 'error' when the visitor has gone past scanning (a tripwire).
+  honeypotLogger(req, details = {}, level = 'warn') {
+    return this.log(level, 'honeypot', {
+      ...details,
+      ip: this.clientIp(req),
+      userAgent: req.headers['user-agent'],
+      method: req.method,
+      path: req.originalUrl,
+      query: req.query,
+      headers: req.headers,
+      reqBody: JSON.stringify(req.body ?? {}),
+    });
+  }
+
+  // Express works out the client address from X-Forwarded-For using the
+  // 'trust proxy' setting in service.js. Never read that header directly: the
+  // client writes whatever it likes into it, so its leftmost entry can be forged.
+  clientIp(req) {
+    return req.ip;
   }
 
   currentUser() {
