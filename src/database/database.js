@@ -231,15 +231,28 @@ class DB {
   }
 
   async addDinerOrder(user, order) {
+    if (!Array.isArray(order.items) || order.items.length === 0) {
+      throw new StatusCodeError('an order must contain at least one item', 400);
+    }
     const connection = await this.getConnection();
     try {
       const orderResult = await this.query(connection, `INSERT INTO dinerOrder (dinerId, franchiseId, storeId, date) VALUES (?, ?, ?, now())`, [user.id, order.franchiseId, order.storeId]);
       const orderId = orderResult.insertId;
+      // Price and description come from the menu table, never from the request,
+      // so a client can't order a $0 pizza by sending its own price. The returned
+      // items carry these trusted values too, since they are what gets sent on to
+      // the factory.
+      const items = [];
       for (const item of order.items) {
-        const menuId = await this.getID(connection, 'id', item.menuId, 'menu');
-        await this.query(connection, `INSERT INTO orderItem (orderId, menuId, description, price) VALUES (?, ?, ?, ?)`, [orderId, menuId, item.description, item.price]);
+        const menuRows = await this.query(connection, `SELECT id, title, price FROM menu WHERE id=?`, [item.menuId]);
+        if (menuRows.length === 0) {
+          throw new StatusCodeError(`unknown menu item ${item.menuId}`, 400);
+        }
+        const menuItem = menuRows[0];
+        await this.query(connection, `INSERT INTO orderItem (orderId, menuId, description, price) VALUES (?, ?, ?, ?)`, [orderId, menuItem.id, menuItem.title, menuItem.price]);
+        items.push({ menuId: menuItem.id, description: menuItem.title, price: menuItem.price });
       }
-      return { ...order, id: orderId };
+      return { ...order, items, id: orderId };
     } finally {
       connection.end();
     }

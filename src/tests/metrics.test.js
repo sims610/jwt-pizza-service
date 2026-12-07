@@ -156,7 +156,8 @@ describe('pizza metrics', () => {
     expect(res.status).toBe(200);
 
     expect(value('pizzas_sold')).toBe(sold + 2);
-    expect(value('pizza_revenue')).toBeCloseTo(revenue + 0.0538, 6);
+    // Revenue uses the menu price (0.05 each), not the prices in the request.
+    expect(value('pizza_revenue')).toBeCloseTo(revenue + 0.1, 6);
     expect(value('pizza_failures')).toBe(failures);
   });
 

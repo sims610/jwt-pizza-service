@@ -56,6 +56,33 @@ test('create order', async () => {
   expect(fetchSpy).toHaveBeenCalledTimes(1);
 });
 
+test('create order ignores client-supplied price and description', async () => {
+  const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ reportUrl: 'http://report', jwt: 'factory.jwt.token' }) });
+  // Attacker sends price 0 and a bogus description.
+  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: 'FREE PIZZA', price: 0 }] };
+
+  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
+  expect(orderRes.status).toBe(200);
+  // The stored/returned item uses the menu's real price and title, not the input.
+  expect(orderRes.body.order.items[0]).toEqual({ menuId: menuItem.id, description: menuItem.title, price: menuItem.price });
+
+  // The factory is billed the real price too, not 0.
+  const sentBody = JSON.parse(fetchSpy.mock.calls[0][1].body);
+  expect(sentBody.order.items[0].price).toBe(menuItem.price);
+});
+
+test('create order rejects an unknown menu item', async () => {
+  jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
+  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: 999999, description: 'x', price: 0 }] };
+  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
+  expect(orderRes.status).toBe(400);
+});
+
+test('create order rejects an empty order', async () => {
+  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send({ franchiseId: 1, storeId: 1, items: [] });
+  expect(orderRes.status).toBe(400);
+});
+
 test('create order factory failure', async () => {
   jest.spyOn(global, 'fetch').mockResolvedValue({ ok: false, json: async () => ({ reportUrl: 'http://report' }) });
   const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
