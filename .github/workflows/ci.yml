@@ -91,9 +91,9 @@ jobs:
           cp Dockerfile dist
           cp -r src/* dist
           cp *.json dist
-          sed -i "s/root/${{ secrets.DB_USERNAME }}/g" dist/config.js
-          sed -i "s/tempdbpassword/${{ secrets.DB_PASSWORD }}/g" dist/config.js
-          sed -i "s/127.0.0.1/${{ secrets.DB_HOSTNAME }}/g" dist/config.js
+          # Artifacts of a public repo can be downloaded by anyone signed in to
+          # GitHub, so no secrets go in. The deploy job writes the real config.
+          rm dist/config.js
 
       - name: Update distribution artifact
         uses: actions/upload-artifact@v7.0.2
@@ -114,6 +114,40 @@ jobs:
       uses: actions/download-artifact@v8.0.2
       with:
         name: package
+
+    - name: Write production config
+      run: |
+        cat > config.js <<'EOF'
+        module.exports = {
+          jwtSecret: '${{ secrets.JWT_SECRET }}',
+          db: {
+            connection: {
+              host: '${{ secrets.DB_HOSTNAME }}',
+              user: '${{ secrets.DB_USERNAME }}',
+              password: '${{ secrets.DB_PASSWORD }}',
+              database: 'pizza',
+              connectTimeout: 60000,
+            },
+            listPerPage: 10,
+          },
+          factory: {
+            url: 'https://pizza-factory.cs329.click',
+            apiKey: '${{ secrets.FACTORY_API_KEY }}',
+          },
+          metrics: {
+            source: 'jwt-pizza-service',
+            endpointUrl: '${{ secrets.METRICS_ENDPOINT_URL }}',
+            accountId: '${{ secrets.METRICS_ACCOUNT_ID }}',
+            apiKey: '${{ secrets.METRICS_API_KEY }}',
+          },
+          logging: {
+            source: 'jwt-pizza-service',
+            accountId: ${{ secrets.LOGGING_ACCOUNT_ID }},
+            endpointUrl: '${{ secrets.LOGGING_ENDPOINT_URL }}',
+            apiKey: '${{ secrets.LOGGING_API_KEY }}',
+          },
+        };
+        EOF
 
     - name: Create OIDC token to AWS
       uses: aws-actions/configure-aws-credentials@v6.3.0

@@ -104,6 +104,17 @@ test('delete franchise', async () => {
   expect(listRes.body.franchises).toEqual([]);
 });
 
+// Regression: admin and diner roles are stored with objectId 0, so deleting
+// "franchise 0" used to remove every one of them.
+test.each(['0', '-1', '1.5', 'abc'])('delete franchise rejects id %s and keeps roles', async (id) => {
+  const deleteRes = await request(app).delete(`/api/franchise/${id}`).set('Authorization', `Bearer ${admin.token}`);
+  expect(deleteRes.status).toBe(400);
+
+  // Log in again so the roles are read from the database, not the old token.
+  const loginRes = await request(app).put('/api/auth').send({ email: admin.user.email, password: admin.user.password });
+  expect(loginRes.body.user.roles).toContainEqual({ role: 'admin' });
+});
+
 test('delete franchise as non-admin forbidden', async () => {
   const franchise = await createFranchise();
   const dinerRes = await request(app).delete(`/api/franchise/${franchise.id}`).set('Authorization', `Bearer ${diner.token}`);
