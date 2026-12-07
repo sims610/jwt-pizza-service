@@ -236,6 +236,15 @@ class DB {
     }
     const connection = await this.getConnection();
     try {
+      // The store must exist AND belong to the given franchise. Without this a
+      // client could attribute an order to any franchise/store it names (or a
+      // nonexistent one), misreporting revenue and billing against a store that
+      // never made the sale.
+      const store = await this.query(connection, `SELECT id FROM store WHERE id=? AND franchiseId=?`, [order.storeId, order.franchiseId]);
+      if (store.length === 0) {
+        throw new StatusCodeError('invalid store for the given franchise', 400);
+      }
+
       const orderResult = await this.query(connection, `INSERT INTO dinerOrder (dinerId, franchiseId, storeId, date) VALUES (?, ?, ?, now())`, [user.id, order.franchiseId, order.storeId]);
       const orderId = orderResult.insertId;
       // Price and description come from the menu table, never from the request,

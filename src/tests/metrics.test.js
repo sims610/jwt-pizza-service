@@ -133,12 +133,13 @@ describe('pizza metrics', () => {
   let token;
   let orderReq;
   beforeAll(async () => {
-    const { registerUser } = require('./testUtils');
+    const { registerUser, createFranchiseStore } = require('./testUtils');
     ({ token } = await registerUser());
     const menuId = await createMenuItem();
+    const { franchiseId, storeId } = await createFranchiseStore();
     orderReq = {
-      franchiseId: 1,
-      storeId: 1,
+      franchiseId,
+      storeId,
       items: [
         { menuId, description: 'Veggie', price: 0.05 },
         { menuId, description: 'Veggie', price: 0.0038 },
@@ -203,10 +204,11 @@ describe('latency metrics', () => {
   });
 
   test('pizza creation latency times the factory call, including failures', async () => {
-    const { registerUser } = require('./testUtils');
+    const { registerUser, createFranchiseStore } = require('./testUtils');
     const { token } = await registerUser();
     const menuId = await createMenuItem();
-    const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId, description: 'Veggie', price: 0.05 }] };
+    const { franchiseId, storeId } = await createFranchiseStore();
+    const orderReq = { franchiseId, storeId, items: [{ menuId, description: 'Veggie', price: 0.05 }] };
     const [ms, count] = [value('pizza_creation_latency_ms'), value('pizza_creation_latency_count')];
 
     jest.spyOn(global, 'fetch').mockImplementation(

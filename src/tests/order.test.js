@@ -1,14 +1,17 @@
 const request = require('supertest');
 const app = require('../service');
-const { randomName, registerUser, createAdminUser } = require('./testUtils');
+const { randomName, registerUser, createAdminUser, createFranchiseStore } = require('./testUtils');
 
 let diner;
 let admin;
 let menuItem;
+let franchiseId;
+let storeId;
 
 beforeAll(async () => {
   diner = await registerUser();
   admin = await createAdminUser();
+  ({ franchiseId, storeId } = await createFranchiseStore());
 
   const newItem = { title: randomName(), description: 'test pizza', image: 'pizza1.png', price: 0.0042 };
   const menuRes = await request(app).put('/api/order/menu').set('Authorization', `Bearer ${admin.token}`).send(newItem);
@@ -45,7 +48,7 @@ test('add menu item unauthorized', async () => {
 
 test('create order', async () => {
   const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ reportUrl: 'http://report', jwt: 'factory.jwt.token' }) });
-  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
+  const orderReq = { franchiseId, storeId, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
 
   const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
   expect(orderRes.status).toBe(200);
@@ -59,7 +62,7 @@ test('create order', async () => {
 test('create order ignores client-supplied price and description', async () => {
   const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ reportUrl: 'http://report', jwt: 'factory.jwt.token' }) });
   // Attacker sends price 0 and a bogus description.
-  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: 'FREE PIZZA', price: 0 }] };
+  const orderReq = { franchiseId, storeId, items: [{ menuId: menuItem.id, description: 'FREE PIZZA', price: 0 }] };
 
   const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
   expect(orderRes.status).toBe(200);
@@ -73,19 +76,39 @@ test('create order ignores client-supplied price and description', async () => {
 
 test('create order rejects an unknown menu item', async () => {
   jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
-  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: 999999, description: 'x', price: 0 }] };
+  const orderReq = { franchiseId, storeId, items: [{ menuId: 999999, description: 'x', price: 0 }] };
   const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
   expect(orderRes.status).toBe(400);
 });
 
 test('create order rejects an empty order', async () => {
-  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send({ franchiseId: 1, storeId: 1, items: [] });
+  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send({ franchiseId, storeId, items: [] });
   expect(orderRes.status).toBe(400);
+});
+
+// Regression: franchiseId/storeId must identify a real store that belongs to the
+// franchise, so an order can't be attributed to a nonexistent or mismatched store.
+test('create order rejects a nonexistent store', async () => {
+  const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
+  const orderReq = { franchiseId, storeId: 999999, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
+  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
+  expect(orderRes.status).toBe(400);
+  expect(fetchSpy).not.toHaveBeenCalled(); // never reaches the factory
+});
+
+test('create order rejects a store from another franchise', async () => {
+  const other = await createFranchiseStore();
+  const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
+  // Our franchise, but a store that belongs to a different franchise.
+  const orderReq = { franchiseId, storeId: other.storeId, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
+  const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
+  expect(orderRes.status).toBe(400);
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
 
 test('create order factory failure', async () => {
   jest.spyOn(global, 'fetch').mockResolvedValue({ ok: false, json: async () => ({ reportUrl: 'http://report' }) });
-  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
+  const orderReq = { franchiseId, storeId, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
 
   const orderRes = await request(app).post('/api/order').set('Authorization', `Bearer ${diner.token}`).send(orderReq);
   expect(orderRes.status).toBe(500);
@@ -93,14 +116,14 @@ test('create order factory failure', async () => {
 });
 
 test('create order unauthorized', async () => {
-  const orderRes = await request(app).post('/api/order').send({ franchiseId: 1, storeId: 1, items: [] });
+  const orderRes = await request(app).post('/api/order').send({ franchiseId, storeId, items: [] });
   expect(orderRes.status).toBe(401);
 });
 
 test('get orders', async () => {
   const { token, user } = await registerUser();
   jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ reportUrl: 'http://report', jwt: 'factory.jwt.token' }) });
-  const orderReq = { franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
+  const orderReq = { franchiseId, storeId, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] };
   await request(app).post('/api/order').set('Authorization', `Bearer ${token}`).send(orderReq);
 
   const ordersRes = await request(app).get('/api/order').set('Authorization', `Bearer ${token}`);
@@ -117,7 +140,7 @@ test('get orders unauthorized', async () => {
 
 describe('factory logging', () => {
   const logger = require('../logger');
-  const orderReq = () => ({ franchiseId: 1, storeId: 1, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] });
+  const orderReq = () => ({ franchiseId, storeId, items: [{ menuId: menuItem.id, description: menuItem.title, price: menuItem.price }] });
   const factoryLogs = (spy) => spy.mock.calls.filter((c) => c[1] === 'factory');
 
   test('logs factory request and response with the user', async () => {
