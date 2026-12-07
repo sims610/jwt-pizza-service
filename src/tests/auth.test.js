@@ -24,6 +24,22 @@ test('register missing fields', async () => {
   expect(registerRes.body.message).toBe('name, email, and password are required');
 });
 
+// Regression: emails must be unique, otherwise a second account shadows the
+// first and can never be logged into.
+test('register duplicate email is rejected', async () => {
+  const dup = { name: 'first', email: randomName() + '@test.com', password: 'a' };
+  const firstRes = await request(app).post('/api/auth').send(dup);
+  expect(firstRes.status).toBe(200);
+
+  const secondRes = await request(app).post('/api/auth').send({ ...dup, name: 'second', password: 'different' });
+  expect(secondRes.status).toBe(409);
+  expect(secondRes.body.message).toBe('email already in use');
+
+  // The original account still logs in with its own password.
+  const loginRes = await request(app).put('/api/auth').send({ email: dup.email, password: dup.password });
+  expect(loginRes.status).toBe(200);
+});
+
 test('login', async () => {
   const loginRes = await request(app).put('/api/auth').send(testUser);
   expect(loginRes.status).toBe(200);

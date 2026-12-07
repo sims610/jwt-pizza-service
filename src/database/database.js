@@ -33,9 +33,26 @@ class DB {
   async addUser(user) {
     const connection = await this.getConnection();
     try {
+      // Reject a duplicate email up front. The UNIQUE constraint on user.email is
+      // the real guard (atomic, race-proof); this check just turns the common case
+      // into a clean 409 instead of relying on the INSERT to fail.
+      const existing = await this.query(connection, `SELECT id FROM user WHERE email=?`, [user.email]);
+      if (existing.length > 0) {
+        throw new StatusCodeError('email already in use', 409);
+      }
+
       const hashedPassword = await bcrypt.hash(user.password, 10);
 
-      const userResult = await this.query(connection, `INSERT INTO user (name, email, password) VALUES (?, ?, ?)`, [user.name, user.email, hashedPassword]);
+      let userResult;
+      try {
+        userResult = await this.query(connection, `INSERT INTO user (name, email, password) VALUES (?, ?, ?)`, [user.name, user.email, hashedPassword]);
+      } catch (err) {
+        // Two requests can pass the check above at once; the constraint still wins.
+        if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) {
+          throw new StatusCodeError('email already in use', 409);
+        }
+        throw err;
+      }
       const userId = userResult.insertId;
       for (const role of user.roles) {
         switch (role.role) {
@@ -418,6 +435,10 @@ class DB {
           await connection.query(statement);
         }
 
+        // CREATE TABLE IF NOT EXISTS won't add UNIQUE(email) to a table that
+        // already exists, so bring older databases up to the current schema.
+        await this.ensureEmailUnique(connection);
+
         if (!dbExists) {
           const defaultAdmin = { name: '常用名字', email: 'a@jwt.com', password: 'admin', roles: [{ role: Role.Admin }] };
           this.addUser(defaultAdmin);
@@ -427,6 +448,31 @@ class DB {
       }
     } catch (err) {
       console.error(JSON.stringify({ message: 'Error initializing database', exception: err.message, connection: config.db.connection }));
+    }
+  }
+
+  // Idempotently ensures user.email has a UNIQUE index. Safe to run on every
+  // startup: it no-ops once the index exists, and if the table still holds
+  // duplicate emails (so the index can't be added) it logs what to do rather
+  // than deleting anyone's data.
+  async ensureEmailUnique(connection) {
+    const [idx] = await connection.query(
+      `SELECT 1 FROM information_schema.STATISTICS
+       WHERE table_schema=? AND table_name='user' AND column_name='email' AND non_unique=0 LIMIT 1`,
+      [config.db.connection.database]
+    );
+    if (idx.length > 0) {
+      return;
+    }
+    try {
+      await connection.query(`ALTER TABLE user ADD UNIQUE (email)`);
+      console.log('Added UNIQUE constraint on user.email');
+    } catch (err) {
+      if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) {
+        console.error('Cannot add UNIQUE(user.email): duplicate emails exist. Dedupe them (keep one row per email, remove the rest and their auth/userRole rows), then restart.');
+      } else {
+        throw err;
+      }
     }
   }
 
