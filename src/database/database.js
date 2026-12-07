@@ -56,24 +56,44 @@ class DB {
     }
   }
 
+  // Login check: the password is always required. A missing, empty or non-string
+  // password fails the same way a wrong one does, so it can never skip the check.
   async getUser(email, password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
+      throw new StatusCodeError('unknown user', 404);
+    }
     const connection = await this.getConnection();
     try {
       const userResult = await this.query(connection, `SELECT * FROM user WHERE email=?`, [email]);
       const user = userResult[0];
-      if (!user || (password && !(await bcrypt.compare(password, user.password)))) {
+      if (!user || !(await bcrypt.compare(password, user.password))) {
         throw new StatusCodeError('unknown user', 404);
       }
-
-      const roleResult = await this.query(connection, `SELECT * FROM userRole WHERE userId=?`, [user.id]);
-      const roles = roleResult.map((r) => {
-        return { objectId: r.objectId || undefined, role: r.role };
-      });
-
-      return { ...user, roles: roles, password: undefined };
+      return { ...user, roles: await this.getRoles(connection, user.id), password: undefined };
     } finally {
       connection.end();
     }
+  }
+
+  // Looks a user up by id with no password check. Only for callers that have
+  // already authorized the request (for example, updateUser); never for login.
+  async getUserById(userId) {
+    const connection = await this.getConnection();
+    try {
+      const userResult = await this.query(connection, `SELECT * FROM user WHERE id=?`, [userId]);
+      const user = userResult[0];
+      if (!user) {
+        throw new StatusCodeError('unknown user', 404);
+      }
+      return { ...user, roles: await this.getRoles(connection, user.id), password: undefined };
+    } finally {
+      connection.end();
+    }
+  }
+
+  async getRoles(connection, userId) {
+    const roleResult = await this.query(connection, `SELECT * FROM userRole WHERE userId=?`, [userId]);
+    return roleResult.map((r) => ({ objectId: r.objectId || undefined, role: r.role }));
   }
 
   async updateUser(userId, name, email, password) {
@@ -98,7 +118,7 @@ class DB {
       if (setClauses.length > 0) {
         await this.query(connection, `UPDATE user SET ${setClauses.join(', ')} WHERE id=?`, [...values, userId]);
       }
-      return this.getUser(email, password);
+      return this.getUserById(userId);
     } finally {
       connection.end();
     }

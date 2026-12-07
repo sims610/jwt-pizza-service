@@ -39,6 +39,21 @@ test('login bad password', async () => {
   expect(loginRes.status).toBe(404);
 });
 
+// Regression: a login with no usable password used to skip the password check
+// and return a valid token for any email.
+test.each([
+  ['missing', {}],
+  ['empty', { password: '' }],
+  ['null', { password: null }],
+  ['non-string', { password: { $ne: '' } }],
+])('login with %s password is rejected', async (_label, passwordField) => {
+  const loginRes = await request(app)
+    .put('/api/auth')
+    .send({ email: testUser.email, ...passwordField });
+  expect(loginRes.status).toBe(404);
+  expect(loginRes.body.token).toBeUndefined();
+});
+
 test('logout', async () => {
   const { token } = await registerUser();
   const logoutRes = await request(app).delete('/api/auth').set('Authorization', `Bearer ${token}`);

@@ -39,6 +39,17 @@ test('update own user', async () => {
   expect(loginRes.status).toBe(200);
 });
 
+test('update own name only', async () => {
+  const { user, token } = await registerUser();
+  const updateRes = await request(app).put(`/api/user/${user.id}`).set('Authorization', `Bearer ${token}`).send({ name: 'renamed' });
+  expect(updateRes.status).toBe(200);
+  expect(updateRes.body.user).toMatchObject({ id: user.id, name: 'renamed', email: user.email });
+
+  // The password is unchanged.
+  const loginRes = await request(app).put('/api/auth').send({ email: user.email, password: user.password });
+  expect(loginRes.status).toBe(200);
+});
+
 test('update other user forbidden', async () => {
   const updateRes = await request(app).put(`/api/user/${admin.user.id}`).set('Authorization', `Bearer ${diner.token}`).send({ name: 'hacker' });
   expect(updateRes.status).toBe(403);
