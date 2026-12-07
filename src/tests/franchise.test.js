@@ -30,6 +30,26 @@ test('list franchises', async () => {
   expect(listRes.body.franchises).toEqual([{ id: franchise.id, name: franchise.name, stores: [] }]);
 });
 
+// Regression: page/limit are interpolated into the SQL LIMIT/OFFSET, so a
+// non-numeric value used to reach the query text and return a 500. They must be
+// coerced to safe integers instead.
+test.each([
+  ['non-numeric limit', 'page=0&limit=10abc'],
+  ['sql in limit', `page=0&limit=${encodeURIComponent('1 UNION SELECT email,password FROM user-- -')}`],
+  ['sql in page', `page=${encodeURIComponent('0; DROP TABLE franchise')}&limit=10`],
+  ['negative limit', 'page=-5&limit=-1'],
+])('list franchises sanitizes %s', async (_label, query) => {
+  const listRes = await request(app).get(`/api/franchise?${query}&name=*`);
+  expect(listRes.status).toBe(200);
+  expect(Array.isArray(listRes.body.franchises)).toBe(true);
+});
+
+test('list franchises caps the limit', async () => {
+  const listRes = await request(app).get('/api/franchise?limit=99999&name=*');
+  expect(listRes.status).toBe(200);
+  expect(listRes.body.franchises.length).toBeLessThanOrEqual(100);
+});
+
 test('list franchises as admin', async () => {
   const franchise = await createFranchise();
   const listRes = await request(app).get(`/api/franchise?name=${franchise.name}`).set('Authorization', `Bearer ${admin.token}`);

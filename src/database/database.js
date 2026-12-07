@@ -272,10 +272,15 @@ class DB {
   }
 
   async getFranchises(authUser, page = 0, limit = 10, nameFilter = '*') {
-    const connection = await this.getConnection();
+    // Coerce paging to bounded integers before they reach the SQL. page/limit are
+    // interpolated into the LIMIT/OFFSET text, so anything non-numeric here would
+    // be SQL injection; the cap also stops a single request asking for every row.
+    page = Math.max(0, parseInt(page) || 0);
+    limit = Math.min(100, Math.max(1, parseInt(limit) || 10));
+    nameFilter = (nameFilter || '*').replace(/\*/g, '%');
 
+    const connection = await this.getConnection();
     const offset = page * limit;
-    nameFilter = nameFilter.replace(/\*/g, '%');
 
     try {
       let franchises = await this.query(connection, `SELECT id, name FROM franchise WHERE name LIKE ? LIMIT ${limit + 1} OFFSET ${offset}`, [nameFilter]);
